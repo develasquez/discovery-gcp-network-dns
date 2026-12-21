@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 01_assets_org.sh — Cloud Asset Inventory a nivel organizacion.
 # search-all-resources por bloque de tipos (metadata mas completa que list por proyecto)
-# + export snapshot opcional a GCS si defines ASSET_EXPORT_BUCKET.
+# + snapshot opcional: a bucket GCS (ASSET_EXPORT_MODE=gcs) o a archivo local
+# (ASSET_EXPORT_MODE=local, sin bucket). Ver config.env.example.
 # Requiere permiso cloudasset.assets.searchAllResources sobre la organizacion.
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,15 +29,39 @@ asset_search "gke_instances_sql" "container.googleapis.com/Cluster,compute.googl
 asset_search "networksecurity" "networksecurity.googleapis.com/.*"
 asset_search "org_hierarchy" "cloudresourcemanager.googleapis.com/Project,cloudresourcemanager.googleapis.com/Folder"
 
-# Snapshot completo (opcional, requiere bucket y permiso cloudasset.assets.exportBigQuery / export)
-if [[ -n "${ASSET_EXPORT_BUCKET:-}" ]]; then
-  TS="$(date +%Y%m%d_%H%M%S)"
-  run_json "$OUT/export_snapshot.log.json" \
-    gcloud asset export --organization="$ORG_NUM" --content-type=resource \
-      --output-gcs-uri="gs://${ASSET_EXPORT_BUCKET}/${ASSET_EXPORT_PREFIX}/${TS}/" --format=json
-  log "Snapshot exportado a gs://${ASSET_EXPORT_BUCKET}/${ASSET_EXPORT_PREFIX}/${TS}/"
-else
-  log "ASSET_EXPORT_BUCKET no definido: se omite export snapshot (solo search-all-resources)."
-fi
+# Snapshot completo segun ASSET_EXPORT_MODE (resuelto en _common.sh):
+#   gcs   -> `gcloud asset export` a bucket (requiere ASSET_EXPORT_BUCKET)
+#   local -> SIN bucket: mismo snapshot a archivo local con search-all-resources
+#            (gcloud asset export solo escribe a GCS/BigQuery, no a disco).
+#            Solo requiere permisos de lectura; los archivos quedan en $OUT
+#            para tomarlos de ahi. En orgs grandes puede ser un archivo grande.
+#   none  -> se omite (quedan los search-all-resources por bloque de arriba).
+case "${ASSET_EXPORT_MODE:-none}" in
+  gcs)
+    if [[ -z "${ASSET_EXPORT_BUCKET:-}" ]]; then
+      echo "[ERROR] ASSET_EXPORT_MODE=gcs pero ASSET_EXPORT_BUCKET esta vacio: se omite el snapshot." >>"$ERROR_LOG"
+      log "ASSET_EXPORT_MODE=gcs sin ASSET_EXPORT_BUCKET: se omite snapshot (definir bucket o usar ASSET_EXPORT_MODE=local)."
+    else
+      TS="$(date +%Y%m%d_%H%M%S)"
+      run_json "$OUT/export_snapshot.log.json" \
+        gcloud asset export --organization="$ORG_NUM" --content-type=resource \
+          --output-gcs-uri="gs://${ASSET_EXPORT_BUCKET}/${ASSET_EXPORT_PREFIX}/${TS}/" --format=json
+      log "Snapshot exportado a gs://${ASSET_EXPORT_BUCKET}/${ASSET_EXPORT_PREFIX}/${TS}/"
+    fi
+    ;;
+  local)
+    run_json "$OUT/export_snapshot_local.json" \
+      gcloud asset search-all-resources --scope="$ORG_ID" \
+        --read-mask='*' --page-size=100 --format=json
+    log "Snapshot LOCAL (sin bucket) en $OUT/export_snapshot_local.json"
+    ;;
+  none)
+    log "Sin snapshot de Asset Inventory (ASSET_EXPORT_MODE=none): quedan los search-all-resources por bloque en $OUT."
+    ;;
+  *)
+    echo "[ERROR] ASSET_EXPORT_MODE invalido: '${ASSET_EXPORT_MODE}' (usar auto|local|gcs|none): se omite el snapshot." >>"$ERROR_LOG"
+    log "ASSET_EXPORT_MODE invalido ('${ASSET_EXPORT_MODE}'): se omite snapshot. Usar auto|local|gcs|none."
+    ;;
+esac
 
 log "Asset Inventory listo en $OUT"

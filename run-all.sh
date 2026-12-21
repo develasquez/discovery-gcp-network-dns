@@ -4,6 +4,7 @@
 # Uso:
 #   cp config.env.example config.env   # completar ORG_ID y demas parametros
 #   ./run-all.sh
+#   ./run-all-local.sh   # variante SIN bucket (snapshot local, sin permisos Storage)
 #
 # Toda la parametrizacion vive en config.env (ver config.env.example).
 # Ejecuta 00..06 + resumen automatico. START_AT=04 en config.env re-corre
@@ -50,5 +51,10 @@ fi
 log "LISTO. Salida en: $OUTPUT_DIR"
 log "Errores/permisos: $OUTPUT_DIR/errors/errors.log"
 echo
+if [[ "${ASSET_EXPORT_MODE:-none}" == "local" ]]; then
+  echo "Modo LOCAL (sin bucket): todos los archivos quedaron en $OUTPUT_DIR"
+  echo "Para llevarselos, empaquetar con:"
+  echo "  tar -czf \"$(dirname "$OUTPUT_DIR")/discovery-$(basename "$OUTPUT_DIR").tar.gz\" -C \"$(dirname "$OUTPUT_DIR")\" \"$(basename "$OUTPUT_DIR")\""
+fi
 echo "Siguiente paso (pivot on-premise/GCP por pais): correr scripts/07_resolution_tests.sh"
 echo "en al menos 1 host por pais/oficina representativa y 1 VM GCE por region usada."

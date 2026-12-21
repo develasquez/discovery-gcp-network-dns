@@ -19,6 +19,32 @@ cp config.env.example config.env   # completar ORG_ID y demás parámetros (úni
 No requiere instalar dependencias Python (solo biblioteca estándar) ni librerías de Google:
 todo se recolecta con la CLI `gcloud` de una cuenta **read-only**.
 
+## Variante sin bucket (local) — clientes sin permisos de Storage
+
+Si el cliente **no puede crear buckets ni escribir en GCS**, correr la variante local:
+
+```bash
+./run-all-local.sh
+```
+
+Es el mismo barrido (fases 00–06 + resumen), forzando `ASSET_EXPORT_MODE=local`:
+el snapshot completo de Asset Inventory se guarda como archivo
+`assets/export_snapshot_local.json` dentro de la carpeta de salida local
+(`discovery-outputs/<ts>/`) en vez de exportarse a un bucket. Esto es así porque
+`gcloud asset export` solo escribe a GCS/BigQuery, no a disco; el equivalente
+local se obtiene con `search-all-resources` (lectura pura).
+
+- **Sin permisos nuevos:** no requiere `storage.buckets.create` ni `storage.objects.create`;
+  solo los permisos read-only listados en *Prerrequisitos*. El resto de los colectores
+  ya escribía todo en local — el bucket solo se usaba para este snapshot opcional.
+- **Tomar los archivos de ahí:** al terminar, `run-all.sh` imprime el comando `tar`
+  sugerido para empaquetar `discovery-outputs/<ts>/` y llevarlo por `scp`/canal acordado.
+- Equivalente manual: dejar `ASSET_EXPORT_MODE="local"` en `config.env` y correr `./run-all.sh`.
+  En modo `local` se ignora cualquier `ASSET_EXPORT_BUCKET` de la configuración.
+- Nota de volumen: el snapshot local completo puede ser un archivo grande en orgs
+  numerosas; los `search-*.json` por bloque (red, DNS, LB, …) ya cubren el análisis
+  sin él — con `ASSET_EXPORT_MODE="none"` se omite.
+
 ## Parámetros — un solo lugar: `config.env`
 
 | Variable | Default | Descripción |
@@ -28,8 +54,9 @@ todo se recolecta con la CLI `gcloud` de una cuenta **read-only**.
 | `OUTPUT_BASE_DIR` | `<raíz>/discovery-outputs` | Carpeta base de salidas |
 | `OUTPUT_DIR` | — | Solo con `OUTPUT_MODE=fixed` |
 | `PROJECTS_FILE` | *(auto)* | Lista de proyectos a barrer; vacío = genera `projects.txt` con los accesibles |
-| `ASSET_EXPORT_BUCKET` | *(vacío)* | Bucket GCS opcional para snapshot completo de Asset Inventory |
-| `ASSET_EXPORT_PREFIX` | `gcp-network-dns-discovery` | Prefijo en el bucket de export |
+| `ASSET_EXPORT_MODE` | `auto` | Modo del snapshot de Asset Inventory: `auto` (bucket→`gcs`, sin bucket→`none`), `local` (archivo en disco, sin bucket), `gcs`, `none` |
+| `ASSET_EXPORT_BUCKET` | *(vacío)* | Bucket GCS para el snapshot, solo con `ASSET_EXPORT_MODE=gcs` (o `auto` con bucket) |
+| `ASSET_EXPORT_PREFIX` | `gcp-network-dns-discovery` | Prefijo en el bucket de export (solo modo `gcs`) |
 | `MAX_RECORDS_PER_ZONE` | `10000` | Tope de record sets exportados por zona DNS |
 | `SKIP_NEG` | `0` | `1` omite Network Endpoint Groups por zona (más rápido en orgs grandes) |
 | `START_AT` | *(vacío)* | Ej. `04` para re-correr desde la fase DNS sin repetir todo |

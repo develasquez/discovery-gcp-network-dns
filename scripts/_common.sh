@@ -12,6 +12,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # --- Carga de configuracion (config.env tiene prioridad sobre .example) ---
+# ASSET_EXPORT_MODE puede venir forzado por entorno (lo hace run-all-local.sh):
+# se preserva para que config.env no lo pise.
+_PRE_ASSET_EXPORT_MODE="${ASSET_EXPORT_MODE:-}"
 CONFIG_FILE="${CONFIG_FILE:-$TOOL_DIR/config.env}"
 if [[ -f "$CONFIG_FILE" ]]; then
   set -a; # shellcheck disable=SC1090
@@ -29,11 +32,19 @@ OUTPUT_DIR="${OUTPUT_DIR:-$TOOL_DIR/discovery-outputs}"
 PROJECTS_FILE="${PROJECTS_FILE:-}"
 ASSET_EXPORT_BUCKET="${ASSET_EXPORT_BUCKET:-}"
 ASSET_EXPORT_PREFIX="${ASSET_EXPORT_PREFIX:-gcp-network-dns-discovery}"
+# Modo efectivo del snapshot de Asset Inventory (ver config.env.example):
+#   auto = gcs si hay bucket, si no none | local = archivo en disco, sin GCS
+ASSET_EXPORT_MODE="${_PRE_ASSET_EXPORT_MODE:-${ASSET_EXPORT_MODE:-auto}}"
+ASSET_EXPORT_MODE="$(printf '%s' "$ASSET_EXPORT_MODE" | tr '[:upper:]' '[:lower:]')"
+case "$ASSET_EXPORT_MODE" in
+  auto) if [[ -n "$ASSET_EXPORT_BUCKET" ]]; then ASSET_EXPORT_MODE="gcs"; else ASSET_EXPORT_MODE="none"; fi ;;
+esac
 MAX_RECORDS_PER_ZONE="${MAX_RECORDS_PER_ZONE:-10000}"
 SKIP_NEG="${SKIP_NEG:-0}"
 START_AT="${START_AT:-}"
 export ORG_ID OUTPUT_MODE OUTPUT_BASE_DIR OUTPUT_DIR PROJECTS_FILE \
-  ASSET_EXPORT_BUCKET ASSET_EXPORT_PREFIX MAX_RECORDS_PER_ZONE SKIP_NEG START_AT
+  ASSET_EXPORT_BUCKET ASSET_EXPORT_PREFIX ASSET_EXPORT_MODE \
+  MAX_RECORDS_PER_ZONE SKIP_NEG START_AT
 
 mkdir -p "$OUTPUT_DIR/logs" "$OUTPUT_DIR/errors"
 ERROR_LOG="$OUTPUT_DIR/errors/errors.log"
