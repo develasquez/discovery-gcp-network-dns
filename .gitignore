@@ -1,0 +1,8 @@
+# Configuracion local (contiene el ID real de organizacion): versionar solo el .example
+config.env
+
+# Salidas del barrido: metadata sensible (IPs, records, IAM). No versionar.
+discovery-outputs/
+outputs/
+*.tsv
+*.err
