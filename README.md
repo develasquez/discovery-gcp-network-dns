@@ -114,8 +114,6 @@ permite detectar resolutores forzados a otra región/país y comparar contra el 
 
 ## Documentos complementarios
 
-- `cuestionario-discovery.md` — preguntas para completar lo que las APIs no responden
-  (topología SD-WAN real, AD/Entra ID, dueños de aplicaciones, ventanas, gobierno Día-2).
 - `recomendaciones.md` — patrones y riesgos habituales que el levantamiento debe confirmar o descartar.
 
 ## Seguridad y manejo de salidas
