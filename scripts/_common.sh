@@ -62,6 +62,8 @@ log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$OUTPUT_DIR/logs/run.
 # run_json <archivo_salida> <comando...>
 # Guarda stdout (JSON) en el archivo y stderr en <archivo>.err. Nunca aborta el colector:
 # un permiso denegado en un proyecto no debe detener el barrido de los demas.
+# Resultados vacios no generan archivo: un "[]" (sin recursos) se descarta, igual
+# que un JSON vacio tras un fallo (la evidencia queda en el .err).
 # stdin cerrado (/dev/null): ningun comando puede quedarse esperando input/prompt.
 # Si el fallo es "API no habilitada" (servicio no en uso en ese proyecto) se
 # registra como SKIP en errors/skipped.log, NO como error.
@@ -69,9 +71,17 @@ run_json() {
   local out="$1"; shift
   mkdir -p "$(dirname "$out")"
   if "$@" </dev/null >"$out" 2>"$out.err"; then
+    # Sin recursos no se crea archivo: [] = lista vacia (ej. proyecto sin redes),
+    # no evidencia. Se borra el JSON (y el .err si quedo vacio).
+    if [[ ! -s "$out" ]] || { [[ $(wc -c <"$out") -le 32 ]] && [[ "$(tr -d '[:space:]' <"$out")" == "[]" ]]; }; then
+      rm -f "$out"
+      [[ -s "$out.err" ]] || rm -f "$out.err"
+    fi
     return 0
   else
     local rc=$?
+    # En fallo tampoco se deja un JSON vacio huerfano: la evidencia es el .err.
+    [[ -s "$out" ]] || rm -f "$out"
     if grep -qiE 'not enabled|accessNotConfigured|SERVICE_DISABLED|has not been used|is disabled' "$out.err" 2>/dev/null; then
       echo "[SKIP api-disabled] $*  -> $out (API no habilitada = servicio no en uso; ver $out.err)" >>"$SKIPPED_LOG"
       log "SKIP (API no habilitada, servicio no en uso): $*"

@@ -81,6 +81,8 @@ local se obtiene con `search-all-resources` (lectura pura).
 
 Cada collector guarda JSON por proyecto en subcarpetas, nunca aborta por un proyecto con
 permiso denegado (errores en `errors/errors.log`: son parte del entregable) y **no muta nada**.
+Los resultados vacíos **no generan archivo** (ningún JSON con contenido `[]`): sin recursos
+no hay evidencia que guardar; los fallos dejan solo su `.err`.
 
 Los proyectos donde una API simplemente **no está habilitada** se saltan sin error
 (`errors/skipped.log`): API apagada = servicio no en uso, no un fallo ni un pedido de
