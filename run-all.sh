@@ -50,6 +50,7 @@ fi
 
 log "LISTO. Salida en: $OUTPUT_DIR"
 log "Errores/permisos: $OUTPUT_DIR/errors/errors.log"
+log "Proyectos saltados (API no habilitada = servicio no en uso, sin error): $OUTPUT_DIR/errors/skipped.log"
 echo
 if [[ "${ASSET_EXPORT_MODE:-none}" == "local" ]]; then
   echo "Modo LOCAL (sin bucket): todos los archivos quedaron en $OUTPUT_DIR"

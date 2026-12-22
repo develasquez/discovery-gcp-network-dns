@@ -13,6 +13,8 @@ mkdir -p "$OUT"
 REGIONS="$(regions_list)"
 
 for p in $(projects_list); do
+  # Los balanceadores son recursos compute: sin la API, SKIP sin error.
+  api_disabled_skip "$p" compute.googleapis.com 05_loadbalancers && continue
   # --- Global ---
   run_json "$OUT/${p}__forwarding_rules_global.json" \
     gcloud compute forwarding-rules list --project="$p" --format=json

@@ -54,6 +54,7 @@ local se obtiene con `search-all-resources` (lectura pura).
 | `OUTPUT_BASE_DIR` | `<raíz>/discovery-outputs` | Carpeta base de salidas |
 | `OUTPUT_DIR` | — | Solo con `OUTPUT_MODE=fixed` |
 | `PROJECTS_FILE` | *(auto)* | Lista de proyectos a barrer; vacío = genera `projects.txt` con los accesibles |
+| `SKIP_PROJECT_PATTERNS` | `sys- gen-lang-client` | Proyectos a saltar en todo el barrido (espacios; término sin `*` = prefijo o sufijo del ID, con `*` = glob). Los saltados quedan en `errors/skipped.log` |
 | `ASSET_EXPORT_MODE` | `auto` | Modo del snapshot de Asset Inventory: `auto` (bucket→`gcs`, sin bucket→`none`), `local` (archivo en disco, sin bucket), `gcs`, `none` |
 | `ASSET_EXPORT_BUCKET` | *(vacío)* | Bucket GCS para el snapshot, solo con `ASSET_EXPORT_MODE=gcs` (o `auto` con bucket) |
 | `ASSET_EXPORT_PREFIX` | `gcp-network-dns-discovery` | Prefijo en el bucket de export (solo modo `gcs`) |
@@ -80,6 +81,13 @@ local se obtiene con `search-all-resources` (lectura pura).
 
 Cada collector guarda JSON por proyecto en subcarpetas, nunca aborta por un proyecto con
 permiso denegado (errores en `errors/errors.log`: son parte del entregable) y **no muta nada**.
+
+Los proyectos donde una API simplemente **no está habilitada** se saltan sin error
+(`errors/skipped.log`): API apagada = servicio no en uso, no un fallo ni un pedido de
+habilitación. El barrido nunca se detiene esperando habilitar APIs (prompts de `gcloud`
+desactivados y stdin cerrado en todos los colectores). Igual se saltan los proyectos
+que coincidan con `SKIP_PROJECT_PATTERNS` (por defecto `sys-` y `gen-lang-client-*`,
+autogestionados de Google), que no se consideran en ninguna fase.
 
 ## Prerrequisitos
 

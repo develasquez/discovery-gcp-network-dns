@@ -2,7 +2,8 @@
 # 04_dns.sh — Cloud DNS: managed zones (publicas/privadas/peering/forwarding),
 # records por zona, server policies (inbound/outbound forwarding + DNS Armor),
 # response policies (RPZ), DNSSEC y logging por zona, quotas del proyecto.
-# Requiere dns.googleapis.com habilitada; proyectos sin la API quedan en errors.log.
+# Proyectos sin dns.googleapis.com se saltan sin error (API apagada = servicio
+# no en uso): quedan en errors/skipped.log, no en errors/errors.log.
 #
 # OJO volumen: record-sets puede ser grande. Ajusta MAX_RECORDS_PER_ZONE (default 10000).
 # Para zonas AD legadas de 15-20 anos esto es justamente el levantamiento necesario.
@@ -16,6 +17,7 @@ mkdir -p "$OUT/records"
 MAX_RECORDS_PER_ZONE="${MAX_RECORDS_PER_ZONE:-10000}"
 
 for p in $(projects_list); do
+  api_disabled_skip "$p" dns.googleapis.com 04_dns && continue
   run_json "$OUT/${p}__project_info.json" gcloud dns project-info describe "$p" --format=json
   run_json "$OUT/${p}__zones_list.json" \
     gcloud dns managed-zones list --project="$p" --format=json

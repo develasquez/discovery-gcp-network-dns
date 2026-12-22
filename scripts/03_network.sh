@@ -14,6 +14,9 @@ mkdir -p "$OUT"
 REGIONS="$(regions_list)"
 
 for p in $(projects_list); do
+  # Sin compute.googleapis.com el proyecto no usa red GCP: SKIP sin error
+  # (antes gcloud preguntaba si habilitarla y el barrido se quedaba ahi).
+  api_disabled_skip "$p" compute.googleapis.com 03_network && continue
   run_json "$OUT/${p}__networks.json" \
     gcloud compute networks list --project="$p" --format=json
   run_json "$OUT/${p}__subnetworks.json" \

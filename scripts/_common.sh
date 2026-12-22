@@ -8,6 +8,10 @@
 
 set -uo pipefail
 
+# NUNCA interactivo: sin esto, gcloud puede quedarse esperando en un prompt
+# (ej. "habilitar la API compute.googleapis.com?") y el barrido se congela.
+export CLOUDSDK_CORE_DISABLE_PROMPTS=1
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
@@ -30,6 +34,7 @@ OUTPUT_MODE="${OUTPUT_MODE:-timestamp}"
 OUTPUT_BASE_DIR="${OUTPUT_BASE_DIR:-$TOOL_DIR/discovery-outputs}"
 OUTPUT_DIR="${OUTPUT_DIR:-$TOOL_DIR/discovery-outputs}"
 PROJECTS_FILE="${PROJECTS_FILE:-}"
+SKIP_PROJECT_PATTERNS="${SKIP_PROJECT_PATTERNS:-}"
 ASSET_EXPORT_BUCKET="${ASSET_EXPORT_BUCKET:-}"
 ASSET_EXPORT_PREFIX="${ASSET_EXPORT_PREFIX:-gcp-network-dns-discovery}"
 # Modo efectivo del snapshot de Asset Inventory (ver config.env.example):
@@ -42,35 +47,107 @@ esac
 MAX_RECORDS_PER_ZONE="${MAX_RECORDS_PER_ZONE:-10000}"
 SKIP_NEG="${SKIP_NEG:-0}"
 START_AT="${START_AT:-}"
-export ORG_ID OUTPUT_MODE OUTPUT_BASE_DIR OUTPUT_DIR PROJECTS_FILE \
+export ORG_ID OUTPUT_MODE OUTPUT_BASE_DIR OUTPUT_DIR PROJECTS_FILE SKIP_PROJECT_PATTERNS \
   ASSET_EXPORT_BUCKET ASSET_EXPORT_PREFIX ASSET_EXPORT_MODE \
   MAX_RECORDS_PER_ZONE SKIP_NEG START_AT
 
 mkdir -p "$OUTPUT_DIR/logs" "$OUTPUT_DIR/errors"
 ERROR_LOG="$OUTPUT_DIR/errors/errors.log"
-touch "$ERROR_LOG"
+# Skips sin error: API no habilitada = servicio no en uso (no es un fallo).
+SKIPPED_LOG="$OUTPUT_DIR/errors/skipped.log"
+touch "$ERROR_LOG" "$SKIPPED_LOG"
 
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$OUTPUT_DIR/logs/run.log"; }
 
 # run_json <archivo_salida> <comando...>
 # Guarda stdout (JSON) en el archivo y stderr en <archivo>.err. Nunca aborta el colector:
 # un permiso denegado en un proyecto no debe detener el barrido de los demas.
+# stdin cerrado (/dev/null): ningun comando puede quedarse esperando input/prompt.
+# Si el fallo es "API no habilitada" (servicio no en uso en ese proyecto) se
+# registra como SKIP en errors/skipped.log, NO como error.
 run_json() {
   local out="$1"; shift
   mkdir -p "$(dirname "$out")"
-  if "$@" >"$out" 2>"$out.err"; then
+  if "$@" </dev/null >"$out" 2>"$out.err"; then
     return 0
   else
     local rc=$?
-    echo "[ERROR rc=$rc] $*  -> $out (ver $out.err)" >>"$ERROR_LOG"
-    log "ERROR (rc=$rc): $* -> $out"
+    if grep -qiE 'not enabled|accessNotConfigured|SERVICE_DISABLED|has not been used|is disabled' "$out.err" 2>/dev/null; then
+      echo "[SKIP api-disabled] $*  -> $out (API no habilitada = servicio no en uso; ver $out.err)" >>"$SKIPPED_LOG"
+      log "SKIP (API no habilitada, servicio no en uso): $*"
+    else
+      echo "[ERROR rc=$rc] $*  -> $out (ver $out.err)" >>"$ERROR_LOG"
+      log "ERROR (rc=$rc): $* -> $out"
+    fi
     return 0
   fi
 }
 
-# Lista de proyectos a barrer (en orden):
+# api_enabled <proyecto> <api>: exito (0) si la API esta habilitada en el proyecto.
+# Si `services list` mismo falla (ej. sin permiso serviceusage), se asume habilitada
+# y se intenta la recoleccion: el error real lo clasifica run_json.
+api_enabled() {
+  local proj="$1" api="$2" out="" rc=0
+  out="$(gcloud services list --project="$proj" --enabled \
+    --filter="name:$api" --format='value(name)' </dev/null 2>/dev/null)" || rc=$?
+  [[ $rc -ne 0 ]] && return 0
+  [[ -n "$out" ]]
+}
+
+# api_disabled_skip <proyecto> <api> <fase>: API apagada = servicio no en uso.
+# Devuelve 0 si hay que SALTAR el proyecto para esa fase (ya registrado como
+# SKIP en errors/skipped.log, sin error) y 1 si la API esta habilitada.
+# Uso tipico:  api_disabled_skip "$p" compute.googleapis.com 03_network && continue
+api_disabled_skip() {
+  local proj="$1" api="$2" fase="${3:-colector}"
+  api_enabled "$proj" "$api" && return 1
+  echo "[SKIP api-disabled] $fase $proj: $api no habilitada (servicio no en uso)" >>"$SKIPPED_LOG"
+  log "SKIP $fase $proj: $api no habilitada (servicio no en uso, no es error)"
+  return 0
+}
+
+# project_skipped <projectId>: exito (0) si el proyecto debe saltarse segun
+# SKIP_PROJECT_PATTERNS (config.env). Cada termino separado por espacios:
+#   - sin '*': coincide si es prefijo o sufijo del project ID
+#     (ej. "sys-" salta sys-123..., "gen-lang-client" salta gen-lang-client-...)
+#   - con '*': glob sobre el project ID completo (ej. "*lang*", "*-dev")
+# Vacio = no se salta ninguno.
+project_skipped() {
+  local p="$1" pat had_noglob=0
+  [[ -z "${SKIP_PROJECT_PATTERNS:-}" ]] && return 1
+  case "$-" in *f*) had_noglob=1 ;; *) set -f ;; esac  # -f: no expandir globs de la lista
+  for pat in $SKIP_PROJECT_PATTERNS; do
+    if [[ "$pat" == *'*'* ]]; then
+      case "$p" in $pat) [[ $had_noglob -eq 0 ]] && set +f; return 0 ;; esac
+    else
+      case "$p" in "$pat"*|*"$pat") [[ $had_noglob -eq 0 ]] && set +f; return 0 ;; esac
+    fi
+  done
+  [[ $had_noglob -eq 0 ]] && set +f
+  return 1
+}
+
+# filter_projects: lee project IDs por stdin y emite solo los no excluidos.
+# Los excluidos quedan en errors/skipped.log (sin deduplicar stdout de la lista:
+# projects_list se captura con $(), por eso aqui NO se usa log()).
+filter_projects() {
+  local p entry
+  while IFS= read -r p || [[ -n "$p" ]]; do
+    [[ -z "$p" ]] && continue
+    if project_skipped "$p"; then
+      entry="[SKIP proyecto-excluido] $p (SKIP_PROJECT_PATTERNS)"
+      grep -qxF "$entry" "$SKIPPED_LOG" 2>/dev/null || echo "$entry" >>"$SKIPPED_LOG"
+    else
+      echo "$p"
+    fi
+  done
+  return 0
+}
+
+# Lista de proyectos a barrer (en orden), ya sin los excluidos por
+# SKIP_PROJECT_PATTERNS:
 #  1) $PROJECTS_FILE de config.env, si existe
-#  2) $OUTPUT_DIR/projects.txt (lo genera 00_preflight.sh)
+#  2) $OUTPUT_DIR/projects.txt (lo genera 00_preflight.sh, ya filtrado)
 #  3) respaldo: todos los proyectos accesibles para la cuenta activa
 projects_list() {
   if [[ -n "${PROJECTS_FILE:-}" && -s "$PROJECTS_FILE" ]]; then
@@ -78,14 +155,14 @@ projects_list() {
   elif [[ -s "$OUTPUT_DIR/projects.txt" ]]; then
     grep -vE '^\s*(#|$)' "$OUTPUT_DIR/projects.txt"
   else
-    gcloud projects list --format='value(projectId)' 2>/dev/null
-  fi
+    gcloud projects list --format='value(projectId)' </dev/null 2>/dev/null
+  fi | filter_projects
 }
 
 regions_list() {
   local cache="$OUTPUT_DIR/regions.txt"
   if [[ ! -s "$cache" ]]; then
-    gcloud compute regions list --format='value(name)' 2>/dev/null >"$cache" || true
+    gcloud compute regions list --format='value(name)' </dev/null 2>/dev/null >"$cache" || true
   fi
   cat "$cache"
 }
@@ -93,7 +170,7 @@ regions_list() {
 zones_list() {
   local cache="$OUTPUT_DIR/zones.txt"
   if [[ ! -s "$cache" ]]; then
-    gcloud compute zones list --format='value(name)' 2>/dev/null >"$cache" || true
+    gcloud compute zones list --format='value(name)' </dev/null 2>/dev/null >"$cache" || true
   fi
   cat "$cache"
 }
