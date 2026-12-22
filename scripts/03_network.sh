@@ -39,16 +39,16 @@ for p in $(projects_list); do
   # Recursos regionales por region
   for r in $REGIONS; do
     run_json "$OUT/${p}__routers_${r}.json" \
-      gcloud compute routers list --project="$p" --region="$r" --format=json
+      gcloud compute routers list --project="$p" --regions="$r" --format=json
     run_json "$OUT/${p}__ha_vpn_gateways_${r}.json" \
       gcloud compute ha-vpn-gateways list --project="$p" --filter="region:$r" --format=json
     run_json "$OUT/${p}__vpn_tunnels_${r}.json" \
-      gcloud compute vpn-tunnels list --project="$p" --region="$r" --format=json
+      gcloud compute vpn-tunnels list --project="$p" --regions="$r" --format=json
     run_json "$OUT/${p}__addresses_${r}.json" \
       gcloud compute addresses list --project="$p" --filter="region:$r" --format=json
     run_json "$OUT/${p}__service_attachments_${r}.json" \
-      gcloud compute service-attachments list --project="$p" --region="$r" --format=json
-    for rt in $(gcloud compute routers list --project="$p" --region="$r" --format='value(name)' 2>/dev/null); do
+      gcloud compute service-attachments list --project="$p" --regions="$r" --format=json
+    for rt in $(gcloud compute routers list --project="$p" --regions="$r" --format='value(name)' 2>/dev/null); do
       run_json "$OUT/${p}__nat_${r}__${rt}.json" \
         gcloud compute routers nats list --project="$p" --region="$r" --router="$rt" --format=json
     done

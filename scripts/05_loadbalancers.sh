@@ -48,11 +48,11 @@ for p in $(projects_list); do
     run_json "$OUT/${p}__forwarding_rules_${r}.json" \
       gcloud compute forwarding-rules list --project="$p" --filter="region:$r" --format=json
     run_json "$OUT/${p}__backend_services_${r}.json" \
-      gcloud compute backend-services list --project="$p" --region="$r" --format=json
+      gcloud compute backend-services list --project="$p" --regions="$r" --format=json
     run_json "$OUT/${p}__url_maps_${r}.json" \
-      gcloud compute url-maps list --project="$p" --region="$r" --format=json
+      gcloud compute url-maps list --project="$p" --regions="$r" --format=json
     run_json "$OUT/${p}__target_pools_${r}.json" \
-      gcloud compute target-pools list --project="$p" --region="$r" --format=json
+      gcloud compute target-pools list --project="$p" --regions="$r" --format=json
   done
 
   # NEGs (GKE / serverless): por zona; puede ser lento en orgs grandes.
