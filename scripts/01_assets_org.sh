@@ -18,7 +18,7 @@ asset_search() {
   local name="$1"; local types="$2"
   run_json "$OUT/${name}.json" \
     gcloud asset search-all-resources --scope="$ORG_ID" \
-      --asset-types="$types" --read-mask='*' --page-size=100 --format=json
+      --asset-types="$types" --read-mask='*' --page-size=500 --format=json
 }
 
 asset_search "compute_network" "compute.googleapis.com/Network,compute.googleapis.com/Subnetwork,compute.googleapis.com/Firewall,compute.googleapis.com/Router,compute.googleapis.com/Interconnect,compute.googleapis.com/InterconnectAttachment,compute.googleapis.com/HaVpnGateway,compute.googleapis.com/VpnTunnel,compute.googleapis.com/ExternalVpnGateway,compute.googleapis.com/Address,compute.googleapis.com/Route"
@@ -52,7 +52,7 @@ case "${ASSET_EXPORT_MODE:-none}" in
   local)
     run_json "$OUT/export_snapshot_local.json" \
       gcloud asset search-all-resources --scope="$ORG_ID" \
-        --read-mask='*' --page-size=100 --format=json
+        --read-mask='*' --page-size=500 --format=json
     log "Snapshot LOCAL (sin bucket) en $OUT/export_snapshot_local.json"
     ;;
   none)

@@ -9,34 +9,41 @@ source "$SCRIPT_DIR/_common.sh"
 
 OUT="$OUTPUT_DIR/gke_instances"
 mkdir -p "$OUT"
-REGIONS="$(regions_list)"
-ZONES="$(zones_list)"
 
 for p in $(projects_list); do
   # GKE solo si container.googleapis.com esta habilitada; si no, SKIP sin error
   # (API apagada = servicio no en uso). Las instancias GCE van con su propio gate.
   if ! api_disabled_skip "$p" container.googleapis.com 06_gke; then
-    # Clusters por region (cubre zonales y regionales)
-    for r in $REGIONS; do
-      run_json "$OUT/${p}__gke_clusters_${r}.json" \
-        gcloud container clusters list --project="$p" --region="$r" --format=json
-    done
+    # `list` sin location devuelve clusters regionales y zonales del proyecto.
+    clusters_file="$OUT/${p}__gke_clusters_all.json"
+    run_json "$clusters_file" \
+      gcloud container clusters list --project="$p" --format=json
 
-    # Describe de clusters detectados: campos clusterDns / dnsCache / masterAuth, networkConfig
-    for r in $REGIONS; do
-      for c in $(gcloud container clusters list --project="$p" --region="$r" --format='value(name)' 2>/dev/null); do
-        run_json "$OUT/${p}__gke_cluster_${c}_describe.json" \
-          gcloud container clusters describe "$c" --project="$p" --region="$r" --format=json
-      done
-    done
+    # Reutiliza el resultado para describir solo clusters encontrados, sin
+    # repetir list por cada una de las regiones globales.
+    while IFS=$'\t' read -r c location; do
+      [[ -z "$c" || -z "$location" ]] && continue
+      run_json "$OUT/${p}__gke_cluster_${c}_describe.json" \
+        gcloud container clusters describe "$c" --project="$p" --location="$location" --format=json
+    done < <(python3 - "$clusters_file" <<'PY'
+import json,sys
+try:
+    data=json.load(open(sys.argv[1]))
+except Exception:
+    data=[]
+if isinstance(data,dict): data=data.get("clusters",data.get("items",[]))
+for cluster in data if isinstance(data,list) else []:
+    name=cluster.get("name","")
+    location=cluster.get("location","")
+    if name and location: print(f"{name}\t{location}")
+PY
+    )
   fi
 
   if ! api_disabled_skip "$p" compute.googleapis.com 06_instances; then
-    # Instancias por zona (metadata completa: imagen Windows? tags dns/ad? external IP?)
-    for zn in $ZONES; do
-      run_json "$OUT/${p}__instances_${zn}.json" \
-        gcloud compute instances list --project="$p" --filter="zone:$zn" --format=json
-    done
+    # `instances list` usa la API agregada y devuelve todas las zonas.
+    run_json "$OUT/${p}__instances_all.json" \
+      gcloud compute instances list --project="$p" --format=json
   fi
   log "06_gke_instances: proyecto $p procesado"
 done

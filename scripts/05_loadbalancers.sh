@@ -10,17 +10,16 @@ source "$SCRIPT_DIR/_common.sh"
 
 OUT="$OUTPUT_DIR/lbs"
 mkdir -p "$OUT"
-REGIONS="$(regions_list)"
 
 for p in $(projects_list); do
   # Los balanceadores son recursos compute: sin la API, SKIP sin error.
   api_disabled_skip "$p" compute.googleapis.com 05_loadbalancers && continue
-  # --- Global ---
-  run_json "$OUT/${p}__forwarding_rules_global.json" \
+  # Las listas agregadas incluyen recursos globales y regionales en una llamada.
+  run_json "$OUT/${p}__forwarding_rules_all.json" \
     gcloud compute forwarding-rules list --project="$p" --format=json
-  run_json "$OUT/${p}__backend_services_global.json" \
-    gcloud compute backend-services list --project="$p" --global --format=json
-  run_json "$OUT/${p}__url_maps_global.json" \
+  run_json "$OUT/${p}__backend_services_all.json" \
+    gcloud compute backend-services list --project="$p" --format=json
+  run_json "$OUT/${p}__url_maps_all.json" \
     gcloud compute url-maps list --project="$p" --format=json
   run_json "$OUT/${p}__target_http_proxies.json" \
     gcloud compute target-http-proxies list --project="$p" --format=json
@@ -32,7 +31,7 @@ for p in $(projects_list); do
     gcloud compute target-tcp-proxies list --project="$p" --format=json
   run_json "$OUT/${p}__target_instances_global.json" \
     gcloud compute target-instances list --project="$p" --format=json
-  run_json "$OUT/${p}__target_pools.json" \
+  run_json "$OUT/${p}__target_pools_all.json" \
     gcloud compute target-pools list --project="$p" --format=json
   run_json "$OUT/${p}__health_checks.json" \
     gcloud compute health-checks list --project="$p" --format=json
@@ -43,24 +42,10 @@ for p in $(projects_list); do
   run_json "$OUT/${p}__security_policies.json" \
     gcloud compute security-policies list --project="$p" --format=json
 
-  # --- Regional (internal ALB, passthrough NLB, PSC endpoints) ---
-  for r in $REGIONS; do
-    run_json "$OUT/${p}__forwarding_rules_${r}.json" \
-      gcloud compute forwarding-rules list --project="$p" --filter="region:$r" --format=json
-    run_json "$OUT/${p}__backend_services_${r}.json" \
-      gcloud compute backend-services list --project="$p" --regions="$r" --format=json
-    run_json "$OUT/${p}__url_maps_${r}.json" \
-      gcloud compute url-maps list --project="$p" --regions="$r" --format=json
-    run_json "$OUT/${p}__target_pools_${r}.json" \
-      gcloud compute target-pools list --project="$p" --regions="$r" --format=json
-  done
-
-  # NEGs (GKE / serverless): por zona; puede ser lento en orgs grandes.
+  # NEGs (GKE / serverless): una lista agregada cubre todas las zonas/regiones.
   if [[ "${SKIP_NEG:-0}" != "1" ]]; then
-    for zn in $(zones_list); do
-      run_json "$OUT/${p}__negs_${zn}.json" \
-        gcloud compute network-endpoint-groups list --project="$p" --filter="zone:$zn" --format=json
-    done
+    run_json "$OUT/${p}__negs_all.json" \
+      gcloud compute network-endpoint-groups list --project="$p" --format=json
   fi
   log "05_loadbalancers: proyecto $p procesado"
 done

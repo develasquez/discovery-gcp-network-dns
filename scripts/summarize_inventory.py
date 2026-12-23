@@ -130,8 +130,9 @@ def main():
     exp_counter = Counter()
     for path in sorted(glob.glob(os.path.join(OUT, "lbs", "*__forwarding_rules_*.json"))):
         proj = proj_of(path)
-        scope = "global" if "_global" in path else "regional"
         for fr in as_list(load(path)):
+            # Los nuevos archivos __all.json contienen recursos globales y regionales.
+            scope = "global" if not fr.get("region") else "regional"
             target = fr.get("target", "") or ""
             name = fr.get("name", "?")
             ip = fr.get("IPAddress", "?")
@@ -214,7 +215,7 @@ def main():
     for path in sorted(glob.glob(os.path.join(OUT, "gke_instances", "*__gke_clusters_*.json"))):
         clusters += len(as_list(load(path)))
     lines.append("## 5. GKE")
-    lines.append(f"- Clusters (list por region): **{clusters}** — detalle DNS (kube-dns vs Cloud DNS) en los describe.")
+    lines.append(f"- Clusters (list agregado por proyecto): **{clusters}** — detalle DNS (kube-dns vs Cloud DNS) en los describe.")
     lines.append("")
 
     # ---------- Asset inventory counts ----------

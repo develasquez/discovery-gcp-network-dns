@@ -59,7 +59,9 @@ local se obtiene con `search-all-resources` (lectura pura).
 | `ASSET_EXPORT_BUCKET` | *(vacío)* | Bucket GCS para el snapshot, solo con `ASSET_EXPORT_MODE=gcs` (o `auto` con bucket) |
 | `ASSET_EXPORT_PREFIX` | `gcp-network-dns-discovery` | Prefijo en el bucket de export (solo modo `gcs`) |
 | `MAX_RECORDS_PER_ZONE` | `10000` | Tope de record sets exportados por zona DNS |
-| `SKIP_NEG` | `0` | `1` omite Network Endpoint Groups por zona (más rápido en orgs grandes) |
+| `SKIP_NEG` | `0` | `1` omite Network Endpoint Groups (una consulta agregada por proyecto) |
+| `GCLOUD_MIN_INTERVAL_SECONDS` | `0.5` | Pausa entre llamadas `gcloud`; `0.5` limita el arranque a unas 2 llamadas por segundo |
+| `GCLOUD_MAX_RETRIES` | `3` | Reintentos adicionales ante cuota 429, timeout o error transitorio 5xx |
 | `START_AT` | *(vacío)* | Ej. `04` para re-correr desde la fase DNS sin repetir todo |
 | `DOMAINS` / `DNS_SERVERS` / `IPS_A` / `TRACE` | ver `config.env.example` | Pruebas pivot (script 07): dominios, servidores `@`, IPs para PTR, `dig +trace` |
 
@@ -78,6 +80,12 @@ local se obtiene con `search-all-resources` (lectura pura).
 | 05 | `05_loadbalancers.sh` | Forwarding rules, backend services, URL maps, proxies HTTP/HTTPS/SSL/TCP, certificados SSL, health checks, Cloud Armor, NEGs |
 | 06 | `06_gke_instances.sh` | Clústeres GKE (tipo de DNS del clúster) e instancias GCE (imágenes Windows, tags DNS/AD, IPs públicas, metadata) |
 | — | `summarize_inventory.py` | `summary.md`, `inventory.csv`, `duplicate_zones.csv`, `lb_gaps.csv` |
+
+Las fases de red, balanceadores, instancias y GKE usan listados agregados por proyecto
+en vez de repetir llamadas para cada región/zona. Las llamadas se mantienen secuenciales;
+el intervalo configura el ritmo entre comandos y cada comando puede paginar internamente.
+Ante 429/cuota se espera con backoff exponencial y jitter; los errores de permisos y sintaxis
+se registran sin reintento.
 
 Cada collector guarda JSON por proyecto en subcarpetas, nunca aborta por un proyecto con
 permiso denegado (errores en `errors/errors.log`: son parte del entregable) y **no muta nada**.

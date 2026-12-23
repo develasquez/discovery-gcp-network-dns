@@ -11,13 +11,13 @@ source "$SCRIPT_DIR/_common.sh"
 
 OUT="$OUTPUT_DIR/network"
 mkdir -p "$OUT"
-REGIONS="$(regions_list)"
 
 for p in $(projects_list); do
   # Sin compute.googleapis.com el proyecto no usa red GCP: SKIP sin error
   # (antes gcloud preguntaba si habilitarla y el barrido se quedaba ahi).
   api_disabled_skip "$p" compute.googleapis.com 03_network && continue
-  run_json "$OUT/${p}__networks.json" \
+  networks_file="$OUT/${p}__networks.json"
+  run_json "$networks_file" \
     gcloud compute networks list --project="$p" --format=json
   run_json "$OUT/${p}__subnetworks.json" \
     gcloud compute networks subnets list --project="$p" --regions=all --format=json
@@ -25,34 +25,57 @@ for p in $(projects_list); do
     gcloud compute firewall-rules list --project="$p" --format=json
   run_json "$OUT/${p}__routes.json" \
     gcloud compute routes list --project="$p" --format=json
-  run_json "$OUT/${p}__addresses_global.json" \
-    gcloud compute addresses list --project="$p" --global --format=json
+  run_json "$OUT/${p}__addresses_all.json" \
+    gcloud compute addresses list --project="$p" --format=json
   run_json "$OUT/${p}__interconnects.json" \
     gcloud compute interconnects list --project="$p" --format=json
 
-  # Describe por red: peerings, Shared VPC (sharedVpcInfo), purpose, networkPeering ranges PSA
-  for n in $(gcloud compute networks list --project="$p" --format='value(name)' 2>/dev/null); do
+  # Reutiliza el JSON ya descargado para evitar una segunda llamada list.
+  for n in $(python3 - "$networks_file" <<'PY'
+import json,sys
+try:
+    data=json.load(open(sys.argv[1]))
+except Exception:
+    data=[]
+if isinstance(data,dict): data=data.get("items",[])
+for item in data if isinstance(data,list) else []:
+    if item.get("name"): print(item["name"])
+PY
+  ); do
     run_json "$OUT/${p}__network_${n}_describe.json" \
       gcloud compute networks describe "$n" --project="$p" --format=json
   done
 
-  # Recursos regionales por region
-  for r in $REGIONS; do
-    run_json "$OUT/${p}__routers_${r}.json" \
-      gcloud compute routers list --project="$p" --regions="$r" --format=json
-    run_json "$OUT/${p}__ha_vpn_gateways_${r}.json" \
-      gcloud compute ha-vpn-gateways list --project="$p" --filter="region:$r" --format=json
-    run_json "$OUT/${p}__vpn_tunnels_${r}.json" \
-      gcloud compute vpn-tunnels list --project="$p" --regions="$r" --format=json
-    run_json "$OUT/${p}__addresses_${r}.json" \
-      gcloud compute addresses list --project="$p" --filter="region:$r" --format=json
-    run_json "$OUT/${p}__service_attachments_${r}.json" \
-      gcloud compute service-attachments list --project="$p" --regions="$r" --format=json
-    for rt in $(gcloud compute routers list --project="$p" --regions="$r" --format='value(name)' 2>/dev/null); do
-      run_json "$OUT/${p}__nat_${r}__${rt}.json" \
-        gcloud compute routers nats list --project="$p" --region="$r" --router="$rt" --format=json
-    done
-  done
+  # Estas listagens são agregadas: cada comando cobre todas as regiones.
+  # Cloud NAT aparece dentro de cada Cloud Router, por isso no se consulta aparte.
+  routers_file="$OUT/${p}__routers_all.json"
+  run_json "$routers_file" \
+    gcloud compute routers list --project="$p" --format=json
+  run_json "$OUT/${p}__vpn_gateways_all.json" \
+    gcloud compute vpn-gateways list --project="$p" --format=json
+  run_json "$OUT/${p}__vpn_tunnels_all.json" \
+    gcloud compute vpn-tunnels list --project="$p" --format=json
+  run_json "$OUT/${p}__service_attachments_all.json" \
+    gcloud compute service-attachments list --project="$p" --format=json
+
+  # Conserva un archivo local por router/NAT sin volver a consultar Compute API.
+  python3 - "$routers_file" "$OUT" "$p" <<'PY'
+import json,os,sys
+path,out,project=sys.argv[1:]
+try:
+    routers=json.load(open(path))
+except Exception:
+    routers=[]
+if isinstance(routers,dict): routers=routers.get("items",[])
+for router in routers if isinstance(routers,list) else []:
+    region=router.get("region","").rstrip("/").split("/")[-1]
+    name=router.get("name")
+    if not name: continue
+    nats=router.get("nats",[])
+    if nats:
+        target=os.path.join(out,f"{project}__nat_{region}__{name}.json")
+        with open(target,"w") as f: json.dump(nats,f,indent=2)
+PY
   log "03_network: proyecto $p procesado"
 done
 

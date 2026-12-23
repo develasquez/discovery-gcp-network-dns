@@ -47,9 +47,11 @@ esac
 MAX_RECORDS_PER_ZONE="${MAX_RECORDS_PER_ZONE:-10000}"
 SKIP_NEG="${SKIP_NEG:-0}"
 START_AT="${START_AT:-}"
+GCLOUD_MIN_INTERVAL_SECONDS="${GCLOUD_MIN_INTERVAL_SECONDS:-0.5}"
+GCLOUD_MAX_RETRIES="${GCLOUD_MAX_RETRIES:-3}"
 export ORG_ID OUTPUT_MODE OUTPUT_BASE_DIR OUTPUT_DIR PROJECTS_FILE SKIP_PROJECT_PATTERNS \
   ASSET_EXPORT_BUCKET ASSET_EXPORT_PREFIX ASSET_EXPORT_MODE \
-  MAX_RECORDS_PER_ZONE SKIP_NEG START_AT
+  MAX_RECORDS_PER_ZONE SKIP_NEG START_AT GCLOUD_MIN_INTERVAL_SECONDS GCLOUD_MAX_RETRIES
 
 mkdir -p "$OUTPUT_DIR/logs" "$OUTPUT_DIR/errors"
 ERROR_LOG="$OUTPUT_DIR/errors/errors.log"
@@ -58,6 +60,13 @@ SKIPPED_LOG="$OUTPUT_DIR/errors/skipped.log"
 touch "$ERROR_LOG" "$SKIPPED_LOG"
 
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$OUTPUT_DIR/logs/run.log"; }
+
+# Limita el ritmo de inicio de todas las llamadas gcloud. El barrido es
+# secuencial para no crear rafagas contra cuotas por usuario/proyecto.
+gcloud() {
+  sleep "${GCLOUD_MIN_INTERVAL_SECONDS:-0.5}"
+  command gcloud "$@"
+}
 
 # run_json <archivo_salida> <comando...>
 # Guarda stdout (JSON) en el archivo y stderr en <archivo>.err. Nunca aborta el colector:
@@ -69,8 +78,30 @@ log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$OUTPUT_DIR/logs/run.
 # registra como SKIP en errors/skipped.log, NO como error.
 run_json() {
   local out="$1"; shift
+  local attempt=0 max_retries="${GCLOUD_MAX_RETRIES:-3}" rc=0 delay jitter
   mkdir -p "$(dirname "$out")"
-  if "$@" </dev/null >"$out" 2>"$out.err"; then
+  while :; do
+    attempt=$((attempt + 1))
+    if "$@" </dev/null >"$out" 2>"$out.err"; then
+      rc=0
+      break
+    else
+      rc=$?
+    fi
+    if [[ "$attempt" -gt "$max_retries" ]] || ! grep -qiE '429|RESOURCE_EXHAUSTED|rateLimitExceeded|userRateLimitExceeded|quotaExceeded|500|502|503|504|UNAVAILABLE|INTERNAL|timed out|connection reset' "$out.err" 2>/dev/null; then
+      break
+    fi
+    if grep -qiE '429|RESOURCE_EXHAUSTED|rateLimitExceeded|userRateLimitExceeded|quotaExceeded' "$out.err" 2>/dev/null; then
+      delay=$((30 * (1 << (attempt - 1))))
+    else
+      delay=$((2 * (1 << (attempt - 1))))
+    fi
+    (( delay > 120 )) && delay=120
+    jitter=$((RANDOM % 6))
+    log "Reintento $attempt/$max_retries en $((delay + jitter))s por error transitorio (rc=$rc): $*"
+    sleep "$((delay + jitter))"
+  done
+  if [[ "$rc" -eq 0 ]]; then
     # Sin recursos no se crea archivo: [] = lista vacia (ej. proyecto sin redes),
     # no evidencia. Se borra el JSON (y el .err si quedo vacio).
     if [[ ! -s "$out" ]] || { [[ $(wc -c <"$out") -le 32 ]] && [[ "$(tr -d '[:space:]' <"$out")" == "[]" ]]; }; then
@@ -78,30 +109,43 @@ run_json() {
       [[ -s "$out.err" ]] || rm -f "$out.err"
     fi
     return 0
-  else
-    local rc=$?
-    # En fallo tampoco se deja un JSON vacio huerfano: la evidencia es el .err.
-    [[ -s "$out" ]] || rm -f "$out"
-    if grep -qiE 'not enabled|accessNotConfigured|SERVICE_DISABLED|has not been used|is disabled' "$out.err" 2>/dev/null; then
-      echo "[SKIP api-disabled] $*  -> $out (API no habilitada = servicio no en uso; ver $out.err)" >>"$SKIPPED_LOG"
-      log "SKIP (API no habilitada, servicio no en uso): $*"
-    else
-      echo "[ERROR rc=$rc] $*  -> $out (ver $out.err)" >>"$ERROR_LOG"
-      log "ERROR (rc=$rc): $* -> $out"
-    fi
-    return 0
   fi
+  # En fallo tampoco se deja un JSON vacio huerfano: la evidencia es el .err.
+  [[ -s "$out" ]] || rm -f "$out"
+  if grep -qiE 'not enabled|accessNotConfigured|SERVICE_DISABLED|has not been used|is disabled' "$out.err" 2>/dev/null; then
+    echo "[SKIP api-disabled] $*  -> $out (API no habilitada = servicio no en uso; ver $out.err)" >>"$SKIPPED_LOG"
+    log "SKIP (API no habilitada, servicio no en uso): $*"
+  else
+    echo "[ERROR rc=$rc] $*  -> $out (ver $out.err)" >>"$ERROR_LOG"
+    log "ERROR (rc=$rc): $* -> $out"
+  fi
+  return 0
 }
 
 # api_enabled <proyecto> <api>: exito (0) si la API esta habilitada en el proyecto.
 # Si `services list` mismo falla (ej. sin permiso serviceusage), se asume habilitada
 # y se intenta la recoleccion: el error real lo clasifica run_json.
 api_enabled() {
-  local proj="$1" api="$2" out="" rc=0
+  local proj="$1" api="$2" cache="$OUTPUT_DIR/cache/services_${1}.txt" out="" rc=0
+  if [[ -f "$cache" ]]; then
+    grep -qxF "$api" "$cache"
+    return $?
+  fi
+  if [[ -f "$cache.failed" ]]; then
+    # Si Service Usage no se pudo consultar, intenta la recoleccion y deja que
+    # run_json registre el error concreto del servicio correspondiente.
+    return 0
+  fi
+  mkdir -p "$(dirname "$cache")"
   out="$(gcloud services list --project="$proj" --enabled \
-    --filter="name:$api" --format='value(name)' </dev/null 2>/dev/null)" || rc=$?
-  [[ $rc -ne 0 ]] && return 0
-  [[ -n "$out" ]]
+    --filter='config.name:(dns.googleapis.com OR compute.googleapis.com OR container.googleapis.com)' \
+    --format='value(config.name)' </dev/null 2>/dev/null)" || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    touch "$cache.failed"
+    return 0
+  fi
+  printf '%s\n' "$out" >"$cache"
+  grep -qxF "$api" "$cache"
 }
 
 # api_disabled_skip <proyecto> <api> <fase>: API apagada = servicio no en uso.
